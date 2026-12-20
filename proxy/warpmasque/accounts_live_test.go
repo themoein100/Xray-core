@@ -36,15 +36,19 @@ func TestDumpAccounts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		res[name] = map[string]any{"privateKey": base64.StdEncoding.EncodeToString(der),
-			"endpointPublicKey": a2.Config.Peers[0].PublicKey, "address": a2.Config.Interface.Addresses.V4}
+		res[name] = map[string]any{
+			"privateKey":        base64.StdEncoding.EncodeToString(der),
+			"endpointPublicKey": a2.Config.Peers[0].PublicKey, "address": a2.Config.Interface.Addresses.V4,
+		}
 	}
 	for _, name := range []string{"wg1", "wg2"} {
 		var priv [32]byte
 		rand.Read(priv[:])
 		pubKey, _ := curve25519.X25519(priv[:], curve25519.Basepoint)
-		body, _ := json.Marshal(map[string]any{"key": base64.StdEncoding.EncodeToString(pubKey), "install_id": "", "fcm_token": "",
-			"type": "Android", "locale": "en_US", "tos": time.Now().UTC().Format(time.RFC3339)})
+		body, _ := json.Marshal(map[string]any{
+			"key": base64.StdEncoding.EncodeToString(pubKey), "install_id": "", "fcm_token": "",
+			"type": "Android", "locale": "en_US", "tos": time.Now().UTC().Format(time.RFC3339),
+		})
 		req, _ := http.NewRequest("POST", "https://api.cloudflareclient.com/v0a1922/reg", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("CF-Client-Version", "a-6.3-1922")
@@ -71,9 +75,11 @@ func TestDumpAccounts(t *testing.T) {
 		if len(cid) >= 3 {
 			reserved = []int{int(cid[0]), int(cid[1]), int(cid[2])}
 		}
-		res[name] = map[string]any{"secretKey": base64.StdEncoding.EncodeToString(priv[:]), "peerPublicKey": r.Config.Peers[0].PublicKey,
-			"address": r.Config.Interface.Addresses.V4, "reserved": reserved}
+		res[name] = map[string]any{
+			"secretKey": base64.StdEncoding.EncodeToString(priv[:]), "peerPublicKey": r.Config.Peers[0].PublicKey,
+			"address": r.Config.Interface.Addresses.V4, "reserved": reserved,
+		}
 	}
 	b, _ := json.MarshalIndent(res, "", " ")
-	os.WriteFile(out, b, 0600)
+	os.WriteFile(out, b, 0o600)
 }
