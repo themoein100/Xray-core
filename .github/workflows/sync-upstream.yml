@@ -1,0 +1,124 @@
+name: Check upstream release
+
+# When XTLS/Xray-core publishes a new release, this replays the fork's patches onto it,
+# builds, and tests the patched packages. It is read-only: it publishes nothing and needs
+# no secrets. If everything passes, the run summary lists the commands that publish the
+# tested branch; a maintainer reviews it and runs them. A conflict or failing test fails
+# the run and changes nothing.
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Upstream tag to check. Blank = latest stable release."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.repository_owner != 'XTLS'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check for a new release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG="${TAG:-$(gh api repos/XTLS/Xray-core/releases/latest -q .tag_name)}"
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Unexpected tag: $TAG"; exit 1; }
+          git fetch --no-tags https://github.com/XTLS/Xray-core.git "+refs/tags/$TAG:refs/tags/$TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if git merge-base --is-ancestor "$TAG" HEAD; then
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+            echo "Already on $TAG or newer." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Go
+        if: steps.check.outputs.needed == 'true'
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Replay patches
+        if: steps.check.outputs.needed == 'true'
+        env:
+          GOTOOLCHAIN: auto   # the new release may require a newer Go
+          TAG: ${{ steps.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          .github/scripts/rebase-patches.sh "$TAG"
+          git bundle create "$RUNNER_TEMP/patched.bundle" HEAD "^$TAG"
+
+      - name: Upload rebased branch
+        if: steps.check.outputs.needed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: patched-branch
+          path: ${{ runner.temp }}/patched.bundle
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Restore Geodat Cache
+        if: steps.check.outputs.needed == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: resources
+          key: xray-geodat-
+
+      - name: Build and test
+        if: steps.check.outputs.needed == 'true'
+        env:
+          GOTOOLCHAIN: auto
+          TAG: ${{ steps.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          go build ./...
+          mapfile -t PACKAGES < <(git diff --name-only --diff-filter=d "$TAG" HEAD -- '*.go' | xargs -n1 dirname | sort -u | sed 's#^#./#')
+          GOOS=ios GOARCH=arm64 CGO_ENABLED=0 go build "${PACKAGES[@]}"
+          go test -timeout 20m "${PACKAGES[@]}"
+
+      - name: Show how to publish
+        if: steps.check.outputs.needed == 'true'
+        env:
+          TAG: ${{ steps.check.outputs.tag }}
+        run: |
+          BRANCH="ios-patches-${TAG#v}"
+          cat >> "$GITHUB_STEP_SUMMARY" <<SUMMARY
+          ### Patches apply to $TAG and the tests pass
+
+          Review, then publish from a clone of this fork:
+
+          \`\`\`bash
+          gh run download $GITHUB_RUN_ID -R $GITHUB_REPOSITORY -n patched-branch
+          git fetch https://github.com/XTLS/Xray-core.git tag $TAG
+          git fetch patched.bundle HEAD:$BRANCH
+          git log --oneline $TAG..$BRANCH
+          git push origin $BRANCH
+          gh repo edit $GITHUB_REPOSITORY --default-branch $BRANCH
+          \`\`\`
+
+          MXray builds the default branch on its next weekly run, or when started by hand.
+          SUMMARY

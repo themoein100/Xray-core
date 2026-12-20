@@ -16,6 +16,7 @@ import (
 	"errors"
 	"math/big"
 	gonet "net"
+	"net/http"
 	"net/netip"
 	"sync"
 	"time"
@@ -27,7 +28,6 @@ import (
 	"github.com/yosida95/uritemplate/v3"
 	"golang.zx2c4.com/wireguard/tun"
 	"golang.zx2c4.com/wireguard/tun/netstack"
-	"net/http"
 
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/buf"
